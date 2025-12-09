@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>打地鼠遊戲</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 使用 Inter 字體以保持現代感 */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fb;
+        }
+
+        /* 遊戲區域樣式 */
+        .mole-hole {
+            width: 100%;
+            padding-top: 100%; /* 創建正方形區域 */
+            background-color: #6d4c3d; /* 泥土顏色 */
+            border-radius: 50%; /* 圓形洞口 */
+            box-shadow: inset 0 10px 15px rgba(0, 0, 0, 0.4);
+            position: relative;
+            overflow: hidden;
+            cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40' viewport='0 0 100 100' style='fill:black;font-size:24px;'><text y='50%'>🔨</text></svg>") 16 16, auto; /* 錘子鼠標 */
+        }
+
+        .mole {
+            position: absolute;
+            bottom: -50%; /* 初始時藏在地底下 */
+            left: 50%;
+            transform: translateX(-50%);
+            width: 80%;
+            height: 80%;
+            background-color: #8b4513; /* 地鼠身體顏色 */
+            border-radius: 50%;
+            transition: bottom 0.2s ease-out; /* 上下彈出動畫 */
+            cursor: pointer;
+            pointer-events: none; /* 預設不響應點擊，直到彈出 */
+            box-shadow: 0 5px 10px rgba(0, 0, 0, 0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2.5rem; /* 地鼠的臉 (Emoji) */
+        }
+
+        .mole-up {
+            bottom: 5%; /* 彈出到洞口上方 */
+            pointer-events: all; /* 彈出後響應點擊 */
+            background-color: #a0522d; /* 彈出時顏色稍有不同 */
+        }
+
+        /* 遊戲板背景 */
+        .game-board-bg {
+            background-color: #22c55e; /* 草地綠色 */
+            border: 10px solid #16a34a; /* 深綠色邊框 */
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <div id="game-container" class="w-full max-w-xl bg-white shadow-2xl rounded-3xl p-6 md:p-8">
+        <h1 class="text-4xl font-bold text-center text-gray-800 mb-6">🔨 打地鼠遊戲 🔨</h1>
+        
+        <!-- 頂部資訊欄 -->
+        <div class="flex justify-between items-center mb-6 p-4 bg-yellow-100 rounded-xl shadow-md">
+            <div class="text-xl font-semibold text-gray-700">
+                分數: <span id="score-display" class="text-2xl text-red-600">0</span>
+            </div>
+            <div class="text-xl font-semibold text-gray-700">
+                時間: <span id="time-display" class="text-2xl text-red-600">30</span>s
+            </div>
+        </div>
+
+        <!-- 遊戲板 -->
+        <div id="game-board" class="game-board-bg grid grid-cols-3 gap-4 p-5 rounded-2xl shadow-inner">
+            <!-- 9 個地鼠洞將由 JS 動態生成 -->
+        </div>
+
+        <!-- 控制區 -->
+        <div class="mt-8 text-center">
+            <button id="start-button" 
+                    class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-full shadow-lg transition duration-200 transform hover:scale-105 disabled:opacity-50"
+                    onclick="startGame()">
+                開始遊戲
+            </button>
+            <p id="message-display" class="text-lg font-medium mt-4 text-gray-600">點擊「開始遊戲」開始！</p>
+        </div>
+    </div>
+
+    <!-- 自定義模態框 (用於顯示遊戲結果) -->
+    <div id="modal" class="hidden fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50 transition-opacity duration-300">
+        <div class="bg-white p-8 rounded-xl shadow-2xl text-center max-w-sm w-full transform scale-100 transition-transform duration-300">
+            <h2 id="modal-title" class="text-3xl font-bold mb-4 text-green-600">遊戲結束！</h2>
+            <p id="modal-score" class="text-2xl mb-6 text-gray-700">您的分數是: 0</p>
+            <button onclick="closeModal(); startGame();" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-6 rounded-full">
+                再玩一次
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- 遊戲變量 ---
+        let score = 0;
+        let time = 30; // 遊戲總時長 (秒)
+        let gameInterval; // 總計時器
+        let moleInterval; // 地鼠彈出計時器
+        let lastHole = null; // 追蹤上一個彈出的洞口
+        let isGameRunning = false;
+        
+        const holesCount = 9;
+        const gameBoard = document.getElementById('game-board');
+        const scoreDisplay = document.getElementById('score-display');
+        const timeDisplay = document.getElementById('time-display');
+        const startButton = document.getElementById('start-button');
+        const messageDisplay = document.getElementById('message-display');
+        const modal = document.getElementById('modal');
+
+        // --- 初始化：動態創建地鼠洞 ---
+        function createHoles() {
+            gameBoard.innerHTML = '';
+            for (let i = 0; i < holesCount; i++) {
+                const hole = document.createElement('div');
+                hole.classList.add('mole-hole');
+                hole.dataset.index = i; // 設置索引
+                
+                // 創建地鼠
+                const mole = document.createElement('div');
+                mole.classList.add('mole');
+                mole.innerHTML = '😳'; // 地鼠表情
+                mole.addEventListener('click', whackMole);
+                
+                hole.appendChild(mole);
+                gameBoard.appendChild(hole);
+            }
+        }
+        
+        // 獲取所有地鼠元素
+        function getMoles() {
+            return document.querySelectorAll('.mole');
+        }
+
+        // --- 核心邏輯：地鼠彈出 ---
+        function pickRandomHole() {
+            const index = Math.floor(Math.random() * holesCount);
+            const hole = gameBoard.children[index];
+            
+            // 避免連續兩次在同一個洞口彈出
+            if (hole === lastHole) {
+                return pickRandomHole();
+            }
+            lastHole = hole;
+            return hole;
+        }
+
+        function popMole() {
+            if (!isGameRunning) return;
+
+            // 確保所有地鼠都先收回
+            getMoles().forEach(m => {
+                m.classList.remove('mole-up');
+                m.style.pointerEvents = 'none'; // 隱藏時不能點擊
+            });
+
+            const hole = pickRandomHole();
+            const mole = hole.querySelector('.mole');
+            
+            // 設置彈出時間 (隨機 500ms 到 1500ms)
+            const timeUp = Math.random() * 1000 + 500; 
+
+            mole.classList.add('mole-up');
+            mole.style.pointerEvents = 'all'; // 彈出時可點擊
+
+            // 定時讓地鼠自動收回
+            setTimeout(() => {
+                mole.classList.remove('mole-up');
+                mole.style.pointerEvents = 'none';
+            }, timeUp);
+        }
+
+        // --- 核心邏輯：敲打地鼠 ---
+        function whackMole(e) {
+            if (!e.isTrusted || !isGameRunning) return; // 確保是真實的用戶點擊
+            
+            const mole = e.target;
+            
+            if (mole.classList.contains('mole-up')) {
+                // 加分
+                score++;
+                scoreDisplay.textContent = score;
+                
+                // 視覺回饋：地鼠收回，並短暫顯示敲中效果
+                mole.classList.remove('mole-up');
+                mole.style.pointerEvents = 'none';
+                mole.innerHTML = '🤕'; // 顯示受傷表情
+
+                // 200ms 後恢復正常表情
+                setTimeout(() => {
+                    mole.innerHTML = '😳';
+                }, 200);
+            }
+        }
+
+        // --- 遊戲控制 ---
+        function startGame() {
+            if (isGameRunning) return;
+
+            // 重置狀態
+            score = 0;
+            time = 30;
+            isGameRunning = true;
+            scoreDisplay.textContent = score;
+            timeDisplay.textContent = time;
+            startButton.disabled = true;
+            messageDisplay.textContent = '遊戲進行中... 趕快！';
+            closeModal();
+            createHoles(); // 確保地鼠洞已創建
+
+            // 開始地鼠彈出循環 (每 700ms 到 1300ms 彈出一次)
+            function loop() {
+                const randomTime = Math.random() * 600 + 700; // 700ms to 1300ms
+                popMole();
+                moleInterval = setTimeout(loop, randomTime);
+            }
+            loop();
+
+
+            // 開始總計時器
+            gameInterval = setInterval(() => {
+                time--;
+                timeDisplay.textContent = time;
+
+                if (time <= 0) {
+                    endGame();
+                }
+            }, 1000);
+        }
+
+        function endGame() {
+            isGameRunning = false;
+            
+            // 清除所有計時器
+            clearInterval(gameInterval);
+            clearTimeout(moleInterval); 
+            
+            // 確保所有地鼠都收回
+            getMoles().forEach(m => {
+                m.classList.remove('mole-up');
+                m.style.pointerEvents = 'none';
+            });
+            
+            startButton.disabled = false;
+            messageDisplay.textContent = '遊戲結束！請點擊開始遊戲再玩一次。';
+            
+            // 顯示模態框
+            showModal(score);
+        }
+
+        // --- 模態框操作 ---
+        function showModal(finalScore) {
+            document.getElementById('modal-score').textContent = `您的分數是: ${finalScore}`;
+            modal.classList.remove('hidden');
+        }
+
+        function closeModal() {
+            modal.classList.add('hidden');
+        }
+
+        // 首次載入時創建地鼠洞
+        document.addEventListener('DOMContentLoaded', createHoles);
+    </script>
+</body>
+</html>
